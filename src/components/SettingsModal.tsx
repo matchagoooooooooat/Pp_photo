@@ -45,6 +45,7 @@ export default function SettingsModal({ visible, onClose }: Props) {
     if (step === 'verify-old') {
       return (
         <PasscodePad
+          key="verify-old"
           title="輸入目前的密碼"
           onCancel={reset}
           onComplete={async (code) => {
@@ -60,6 +61,7 @@ export default function SettingsModal({ visible, onClose }: Props) {
     if (step === 'new') {
       return (
         <PasscodePad
+          key="new"
           title="設定新密碼"
           subtitle="輸入 4 位數字密碼"
           onCancel={reset}
@@ -74,6 +76,7 @@ export default function SettingsModal({ visible, onClose }: Props) {
     if (step === 'confirm-new') {
       return (
         <PasscodePad
+          key="confirm-new"
           title="再次輸入新密碼"
           onCancel={() => setStep('new')}
           onComplete={async (code) => {

@@ -74,6 +74,7 @@ export default function LockGate({ children }: { children: React.ReactNode }) {
   if (phase === 'setup-first') {
     return (
       <PasscodePad
+        key="setup-first"
         title="設定密碼"
         subtitle="輸入 4 位數字密碼"
         onComplete={handleFirst}
@@ -84,6 +85,7 @@ export default function LockGate({ children }: { children: React.ReactNode }) {
   if (phase === 'setup-confirm') {
     return (
       <PasscodePad
+        key="setup-confirm"
         title="再次輸入密碼"
         subtitle="確認你的 4 位數字密碼"
         onComplete={handleConfirm}
@@ -93,7 +95,9 @@ export default function LockGate({ children }: { children: React.ReactNode }) {
   }
 
   if (phase === 'locked') {
-    return <PasscodePad title="輸入密碼" subtitle="解鎖你的相簿" onComplete={handleUnlock} />;
+    return (
+      <PasscodePad key="locked" title="輸入密碼" subtitle="解鎖你的相簿" onComplete={handleUnlock} />
+    );
   }
 
   return <>{children}</>;

@@ -54,8 +54,10 @@ export default function PasscodePad({ title, subtitle, onComplete, onCancel }: P
             withTiming(8, { duration: 50 }),
             withTiming(0, { duration: 50 })
           );
-          setCode('');
         }
+        // Always clear so the pad is ready for the next entry/step
+        // (e.g. moving from "set passcode" to "confirm passcode").
+        setCode('');
       })
       .finally(() => {
         if (!cancelled) {
