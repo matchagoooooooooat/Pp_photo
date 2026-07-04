@@ -28,6 +28,7 @@ import { useLibrary } from '../context/LibraryContext';
 import { Photo } from '../types';
 import TagEditor from './TagEditor';
 import ZoomablePhoto from './ZoomablePhoto';
+import Filmstrip from './Filmstrip';
 
 const DISMISS_THRESHOLD = 140;
 
@@ -71,6 +72,21 @@ export default function PhotoViewer({ photos, initialIndex, onClose }: Props) {
       }
     },
     [index, width]
+  );
+
+  // Jump to a photo when the user scrubs the bottom filmstrip.
+  const goToIndex = useCallback(
+    (next: number) => {
+      if (next < 0 || next >= photos.length) {
+        return;
+      }
+      listRef.current?.scrollToOffset({ offset: next * width, animated: false });
+      if (next !== index) {
+        setIndex(next);
+        setZoomed(false);
+      }
+    },
+    [index, photos.length, width]
   );
 
   const dismissGesture = Gesture.Pan()
@@ -144,7 +160,7 @@ export default function PhotoViewer({ photos, initialIndex, onClose }: Props) {
     <Modal visible animationType="fade" onRequestClose={onClose} statusBarTranslucent>
       <ExpoStatusBar style="light" hidden={!chromeVisible} animated />
       <View style={styles.root}>
-        <Animated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]} />
+        <Animated.View style={[styles.absoluteFill, styles.backdrop, backdropStyle]} />
 
         <GestureDetector gesture={dismissGesture}>
           <Animated.View style={[styles.flex, containerStyle]}>
@@ -181,35 +197,39 @@ export default function PhotoViewer({ photos, initialIndex, onClose }: Props) {
           <View style={styles.iconButton} />
         </Animated.View>
 
-        {/* Bottom bar */}
+        {/* Bottom chrome: filmstrip + toolbar */}
         <Animated.View
           pointerEvents={chromeVisible ? 'auto' : 'none'}
-          style={[styles.bottomBar, { paddingBottom: insets.bottom + 12 }, chromeStyle]}
+          style={[styles.bottomChrome, { paddingBottom: insets.bottom + 8 }, chromeStyle]}
         >
-          <Pressable
-            style={styles.bottomButton}
-            onPress={() => {
-              toggleFavorite(current.id);
-              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            }}
-          >
-            <Text style={[styles.heartIcon, meta.favorite && styles.heartActive]}>
-              {meta.favorite ? '♥' : '♡'}
-            </Text>
-            <Text style={styles.bottomLabel}>最愛</Text>
-          </Pressable>
+          <Filmstrip photos={photos} index={index} width={width} onIndexChange={goToIndex} />
 
-          <Pressable style={styles.bottomButton} onPress={() => setTagEditorOpen(true)}>
-            <Text style={styles.bottomIcon}>🏷</Text>
-            <Text style={styles.bottomLabel}>
-              標籤{meta.tags.length > 0 ? ` (${meta.tags.length})` : ''}
-            </Text>
-          </Pressable>
+          <View style={styles.bottomBar}>
+            <Pressable
+              style={styles.bottomButton}
+              onPress={() => {
+                toggleFavorite(current.id);
+                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              }}
+            >
+              <Text style={[styles.heartIcon, meta.favorite && styles.heartActive]}>
+                {meta.favorite ? '♥' : '♡'}
+              </Text>
+              <Text style={styles.bottomLabel}>最愛</Text>
+            </Pressable>
 
-          <Pressable style={styles.bottomButton} onPress={onDelete}>
-            <Text style={styles.bottomIcon}>🗑</Text>
-            <Text style={styles.bottomLabel}>移除</Text>
-          </Pressable>
+            <Pressable style={styles.bottomButton} onPress={() => setTagEditorOpen(true)}>
+              <Text style={styles.bottomIcon}>🏷</Text>
+              <Text style={styles.bottomLabel}>
+                標籤{meta.tags.length > 0 ? ` (${meta.tags.length})` : ''}
+              </Text>
+            </Pressable>
+
+            <Pressable style={styles.bottomButton} onPress={onDelete}>
+              <Text style={styles.bottomIcon}>🗑</Text>
+              <Text style={styles.bottomLabel}>移除</Text>
+            </Pressable>
+          </View>
         </Animated.View>
 
         <TagEditor
@@ -229,6 +249,13 @@ const styles = StyleSheet.create({
   },
   flex: {
     flex: 1,
+  },
+  absoluteFill: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
   },
   backdrop: {
     backgroundColor: 'black',
@@ -261,17 +288,20 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: '300',
   },
-  bottomBar: {
+  bottomChrome: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    paddingTop: 12,
-    paddingHorizontal: 24,
+    paddingTop: 8,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+  },
+  bottomBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-around',
-    backgroundColor: 'rgba(0,0,0,0.35)',
+    paddingHorizontal: 24,
+    paddingTop: 8,
   },
   bottomButton: {
     alignItems: 'center',

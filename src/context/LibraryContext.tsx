@@ -27,6 +27,9 @@ type LibraryContextValue = {
   toggleFavorite: (id: string) => void;
   addTag: (id: string, tag: string) => void;
   removeTag: (id: string, tag: string) => void;
+  addTagToMany: (ids: string[], tag: string) => void;
+  setFavoriteMany: (ids: string[], favorite: boolean) => void;
+  removeMany: (photos: Photo[]) => Promise<void>;
   allTags: string[];
 };
 
@@ -135,6 +138,55 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     [persist]
   );
 
+  const addTagToMany = useCallback(
+    (ids: string[], rawTag: string) => {
+      const tag = rawTag.trim();
+      if (!tag || ids.length === 0) {
+        return;
+      }
+      const next = { ...metaRef.current };
+      ids.forEach((id) => {
+        const current = next[id] ?? EMPTY_META;
+        if (!current.tags.includes(tag)) {
+          next[id] = { ...current, tags: [...current.tags, tag] };
+        }
+      });
+      persist(next);
+    },
+    [persist]
+  );
+
+  const setFavoriteMany = useCallback(
+    (ids: string[], favorite: boolean) => {
+      if (ids.length === 0) {
+        return;
+      }
+      const next = { ...metaRef.current };
+      ids.forEach((id) => {
+        const current = next[id] ?? EMPTY_META;
+        next[id] = { ...current, favorite };
+      });
+      persist(next);
+    },
+    [persist]
+  );
+
+  const removeMany = useCallback(
+    async (toRemove: Photo[]) => {
+      if (toRemove.length === 0) {
+        return;
+      }
+      const next = { ...metaRef.current };
+      toRemove.forEach((photo) => {
+        deletePhotoFs(photo.uri);
+        delete next[photo.id];
+      });
+      persist(next);
+      await refresh();
+    },
+    [persist, refresh]
+  );
+
   const allTags = useMemo(() => {
     const set = new Set<string>();
     Object.values(meta).forEach((m) => m.tags.forEach((t) => set.add(t)));
@@ -153,6 +205,9 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       toggleFavorite,
       addTag,
       removeTag,
+      addTagToMany,
+      setFavoriteMany,
+      removeMany,
       allTags,
     }),
     [
@@ -166,6 +221,9 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       toggleFavorite,
       addTag,
       removeTag,
+      addTagToMany,
+      setFavoriteMany,
+      removeMany,
       allTags,
     ]
   );
