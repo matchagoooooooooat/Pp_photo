@@ -141,3 +141,16 @@ export function deletePhoto(uri: string): void {
     file.delete();
   }
 }
+
+/**
+ * Copies a freshly-cropped image (produced in the cache directory by
+ * expo-image-manipulator) into the App's private photo folder as a new file,
+ * named after the original. Returns the new file's uri.
+ */
+export function saveCroppedIntoLibrary(cacheUri: string, originalName: string): string {
+  const dir = ensurePhotosDir();
+  const base = originalName.replace(/\.[^.]+$/, '');
+  const dest = uniqueDestination(dir, `${base}-crop.png`);
+  new File(cacheUri).copySync(dest);
+  return dest.uri;
+}

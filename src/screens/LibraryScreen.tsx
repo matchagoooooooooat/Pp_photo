@@ -1,9 +1,11 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
   ListRenderItemInfo,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -14,16 +16,17 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useLibrary } from '../context/LibraryContext';
 import { Photo } from '../types';
+import { COLUMN_OPTIONS, DEFAULT_COLUMNS, loadColumns, saveColumns } from '../lib/prefs';
 import PhotoViewer from '../components/PhotoViewer';
 import BatchTagModal from '../components/BatchTagModal';
 import SettingsModal from '../components/SettingsModal';
 
 const GRID_SPACING = 2;
-const NUM_COLUMNS = 3;
 
 export default function LibraryScreen() {
   const insets = useSafeAreaInsets();
@@ -46,12 +49,17 @@ export default function LibraryScreen() {
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [importing, setImporting] = useState(false);
 
+  const [numColumns, setNumColumns] = useState(DEFAULT_COLUMNS);
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [batchTagOpen, setBatchTagOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  const tileSize = Math.floor((width - GRID_SPACING * (NUM_COLUMNS - 1)) / NUM_COLUMNS);
+  useEffect(() => {
+    void loadColumns().then(setNumColumns);
+  }, []);
+
+  const tileSize = Math.floor((width - GRID_SPACING * (numColumns - 1)) / numColumns);
 
   const filtered = useMemo(() => {
     return photos.filter((p) => {
@@ -68,6 +76,25 @@ export default function LibraryScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [photos, meta, favOnly, activeTag, getMeta]);
 
+  // Latest-value refs so the (JS-thread) gesture callbacks read current state.
+  const filteredRef = useRef(filtered);
+  const selectedRef = useRef(selected);
+  const selectModeRef = useRef(selectMode);
+  const numColumnsRef = useRef(numColumns);
+  const tileSizeRef = useRef(tileSize);
+  const scrollYRef = useRef(0);
+  const gridTopRef = useRef(0);
+  const gridLeftRef = useRef(0);
+  const dragBaseRef = useRef<Set<string>>(new Set());
+  const dragAnchorRef = useRef<number | null>(null);
+  const gridViewRef = useRef<View>(null);
+
+  filteredRef.current = filtered;
+  selectedRef.current = selected;
+  selectModeRef.current = selectMode;
+  numColumnsRef.current = numColumns;
+  tileSizeRef.current = tileSize;
+
   const selectedPhotos = useMemo(
     () => filtered.filter((p) => selected.has(p.id)),
     [filtered, selected]
@@ -76,12 +103,7 @@ export default function LibraryScreen() {
   const exitSelectMode = useCallback(() => {
     setSelectMode(false);
     setSelected(new Set());
-  }, []);
-
-  const enterSelectMode = useCallback((id?: string) => {
-    setSelectMode(true);
-    setSelected(id ? new Set([id]) : new Set());
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    dragAnchorRef.current = null;
   }, []);
 
   const toggleSelect = useCallback((id: string) => {
@@ -94,6 +116,117 @@ export default function LibraryScreen() {
       }
       return next;
     });
+  }, []);
+
+  // Maps a screen point to a photo index in the grid.
+  const pointToIndex = useCallback((absX: number, absY: number): number | null => {
+    const list = filteredRef.current;
+    if (list.length === 0) {
+      return null;
+    }
+    const pitch = tileSizeRef.current + GRID_SPACING;
+    const cols = numColumnsRef.current;
+    const lx = absX - gridLeftRef.current;
+    const cy = absY - gridTopRef.current + scrollYRef.current;
+    let col = Math.floor(lx / pitch);
+    col = Math.max(0, Math.min(cols - 1, col));
+    let row = Math.floor(cy / pitch);
+    row = Math.max(0, row);
+    const idx = row * cols + col;
+    return Math.max(0, Math.min(list.length - 1, idx));
+  }, []);
+
+  const applyDragRange = useCallback((current: number) => {
+    const anchor = dragAnchorRef.current;
+    if (anchor == null) {
+      return;
+    }
+    const lo = Math.min(anchor, current);
+    const hi = Math.max(anchor, current);
+    const next = new Set(dragBaseRef.current);
+    const list = filteredRef.current;
+    for (let i = lo; i <= hi; i += 1) {
+      if (list[i]) {
+        next.add(list[i].id);
+      }
+    }
+    setSelected(next);
+  }, []);
+
+  // Pinch to change how many photos per row (1 / 3 / 5 / 20), like iOS Photos.
+  const pinchGesture = useMemo(
+    () =>
+      Gesture.Pinch()
+        .runOnJS(true)
+        .onEnd((e) => {
+          const opts = COLUMN_OPTIONS as readonly number[];
+          let i = opts.indexOf(numColumnsRef.current);
+          if (i < 0) {
+            i = opts.indexOf(DEFAULT_COLUMNS);
+          }
+          if (e.scale > 1.1 && i > 0) {
+            i -= 1; // zoom in → bigger photos → fewer columns
+          } else if (e.scale < 0.9 && i < opts.length - 1) {
+            i += 1; // zoom out → smaller photos → more columns
+          }
+          const next = opts[i];
+          if (next !== numColumnsRef.current) {
+            setNumColumns(next);
+            void saveColumns(next);
+            void Haptics.selectionAsync();
+          }
+        }),
+    []
+  );
+
+  // Long-press then drag to select a range of photos, like iOS Photos.
+  const dragSelectGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .activateAfterLongPress(220)
+        .runOnJS(true)
+        .onStart((e) => {
+          const idx = pointToIndex(e.absoluteX, e.absoluteY);
+          if (idx == null) {
+            return;
+          }
+          if (!selectModeRef.current) {
+            setSelectMode(true);
+          }
+          dragBaseRef.current = new Set(selectedRef.current);
+          dragAnchorRef.current = idx;
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+          applyDragRange(idx);
+        })
+        .onUpdate((e) => {
+          if (dragAnchorRef.current == null) {
+            return;
+          }
+          const idx = pointToIndex(e.absoluteX, e.absoluteY);
+          if (idx != null) {
+            applyDragRange(idx);
+          }
+        })
+        .onEnd(() => {
+          dragAnchorRef.current = null;
+        }),
+    [pointToIndex, applyDragRange]
+  );
+
+  const gridGesture = useMemo(
+    () => Gesture.Simultaneous(pinchGesture, dragSelectGesture),
+    [pinchGesture, dragSelectGesture]
+  );
+
+  const measureGrid = useCallback(() => {
+    gridViewRef.current?.measureInWindow((x, y) => {
+      gridLeftRef.current = x;
+      gridTopRef.current = y;
+    });
+  }, []);
+
+  const onScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    scrollYRef.current = e.nativeEvent.contentOffset.y;
   }, []);
 
   const onImport = async () => {
@@ -118,13 +251,11 @@ export default function LibraryScreen() {
 
   const renderItem = ({ item, index }: ListRenderItemInfo<Photo>) => {
     const isFav = getMeta(item.id).favorite;
-    const isRightEdge = (index + 1) % NUM_COLUMNS === 0;
+    const isRightEdge = (index + 1) % numColumns === 0;
     const isSelected = selected.has(item.id);
     return (
       <Pressable
         onPress={() => onPressItem(item, index)}
-        onLongPress={() => !selectMode && enterSelectMode(item.id)}
-        delayLongPress={250}
         style={{
           width: tileSize,
           height: tileSize,
@@ -212,7 +343,7 @@ export default function LibraryScreen() {
           <Text style={styles.title}>相簿</Text>
           <View style={styles.headerRight}>
             {filtered.length > 0 && (
-              <Pressable hitSlop={10} onPress={() => enterSelectMode()}>
+              <Pressable hitSlop={10} onPress={() => setSelectMode(true)}>
                 <Text style={styles.headerAction}>選取</Text>
               </Pressable>
             )}
@@ -292,20 +423,27 @@ export default function LibraryScreen() {
           )}
         </ScrollView>
       ) : (
-        <FlatList
-          data={filtered}
-          keyExtractor={(item) => item.id}
-          renderItem={renderItem}
-          numColumns={NUM_COLUMNS}
-          extraData={selected}
-          refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} />}
-          contentContainerStyle={{ paddingBottom: (selectMode ? 96 : 24) + insets.bottom }}
-          ListFooterComponent={
-            filtered.length > 0 ? (
-              <Text style={styles.count}>{filtered.length} 張照片</Text>
-            ) : null
-          }
-        />
+        <GestureDetector gesture={gridGesture}>
+          <View style={styles.gridWrap} ref={gridViewRef} onLayout={measureGrid} collapsable={false}>
+            <FlatList
+              key={`grid-${numColumns}`}
+              data={filtered}
+              keyExtractor={(item) => item.id}
+              renderItem={renderItem}
+              numColumns={numColumns}
+              extraData={`${selected.size}-${selectMode}-${numColumns}`}
+              onScroll={onScroll}
+              scrollEventThrottle={16}
+              refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} />}
+              contentContainerStyle={{ paddingBottom: (selectMode ? 96 : 24) + insets.bottom }}
+              ListFooterComponent={
+                filtered.length > 0 ? (
+                  <Text style={styles.count}>{filtered.length} 張照片</Text>
+                ) : null
+              }
+            />
+          </View>
+        </GestureDetector>
       )}
 
       {/* Selection action bar */}
@@ -474,6 +612,9 @@ const styles = StyleSheet.create({
   },
   tagChipTextActive: {
     color: 'white',
+  },
+  gridWrap: {
+    flex: 1,
   },
   thumb: {
     width: '100%',

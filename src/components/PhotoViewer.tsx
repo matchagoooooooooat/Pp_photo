@@ -29,6 +29,7 @@ import { Photo } from '../types';
 import TagEditor from './TagEditor';
 import ZoomablePhoto from './ZoomablePhoto';
 import Filmstrip from './Filmstrip';
+import CropModal from './CropModal';
 
 const DISMISS_THRESHOLD = 140;
 
@@ -41,13 +42,14 @@ type Props = {
 export default function PhotoViewer({ photos, initialIndex, onClose }: Props) {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const { getMeta, toggleFavorite, removePhoto } = useLibrary();
+  const { getMeta, toggleFavorite, removePhoto, refresh } = useLibrary();
 
   const listRef = useRef<FlatList<Photo>>(null);
   const [index, setIndex] = useState(initialIndex);
   const [zoomed, setZoomed] = useState(false);
   const [chromeVisible, setChromeVisible] = useState(true);
   const [tagEditorOpen, setTagEditorOpen] = useState(false);
+  const [cropOpen, setCropOpen] = useState(false);
 
   const translateY = useSharedValue(0);
   const chrome = useSharedValue(1);
@@ -225,6 +227,11 @@ export default function PhotoViewer({ photos, initialIndex, onClose }: Props) {
               </Text>
             </Pressable>
 
+            <Pressable style={styles.bottomButton} onPress={() => setCropOpen(true)}>
+              <Text style={styles.bottomIcon}>◲</Text>
+              <Text style={styles.bottomLabel}>裁切</Text>
+            </Pressable>
+
             <Pressable style={styles.bottomButton} onPress={onDelete}>
               <Text style={styles.bottomIcon}>🗑</Text>
               <Text style={styles.bottomLabel}>移除</Text>
@@ -237,6 +244,17 @@ export default function PhotoViewer({ photos, initialIndex, onClose }: Props) {
           photoId={current.id}
           onClose={() => setTagEditorOpen(false)}
         />
+
+        <Modal visible={cropOpen} animationType="slide" onRequestClose={() => setCropOpen(false)}>
+          <CropModal
+            uri={current.uri}
+            name={current.name}
+            onClose={() => setCropOpen(false)}
+            onSaved={() => {
+              void refresh();
+            }}
+          />
+        </Modal>
       </View>
     </Modal>
   );
